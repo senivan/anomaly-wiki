@@ -11,12 +11,36 @@
 ## 1. Generate the RSA signing key
 
 The auth service signs JWTs with an RSA private key that must exist on disk before
-any container starts. Generate it once:
+any container starts.
+
+### Option A — unencrypted (local development only)
 
 ```bash
 mkdir -p services/researcher-auth-service/secrets
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out services/researcher-auth-service/secrets/rsa_private.pem
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+  -out services/researcher-auth-service/secrets/rsa_private.pem
 ```
+
+Leave `AUTH_PRIVATE_KEY_PASSPHRASE` empty (or unset) in `.env`.
+
+### Option B — passphrase-protected (recommended for production)
+
+```bash
+mkdir -p services/researcher-auth-service/secrets
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+  -aes-256-cbc -pass pass:your-strong-passphrase \
+  -out services/researcher-auth-service/secrets/rsa_private.pem
+```
+
+Then set the same passphrase in `.env`:
+
+```
+AUTH_PRIVATE_KEY_PASSPHRASE=your-strong-passphrase
+```
+
+> **Migration note:** if you add `AUTH_PRIVATE_KEY_PASSPHRASE` to an existing deployment
+> that has an unencrypted key, delete the old key file and regenerate it with Option B.
+> The service will refuse to start if the passphrase setting and the key file do not match.
 
 The docker-compose mounts this directory read-only at `/etc/secrets/auth/` inside
 the container (see the `volumes` entry for `researcher-auth-service`).
