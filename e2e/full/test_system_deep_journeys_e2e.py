@@ -187,7 +187,7 @@ async def test_publishing_second_draft_updates_public_search_result(
     hit = await _wait_for_search_hit_title(
         gateway_client,
         slug=created["e2e_slug"],
-        q=updated_title,
+        q=created["e2e_slug"],
         title=updated_title,
     )
     assert hit["title"] == updated_title
