@@ -42,8 +42,12 @@ def build_upstream_pages_app() -> FastAPI:
 
     @app.get("/pages/slug/{slug}")
     async def get_page_by_slug(slug: str, request: Request) -> JSONResponse:
-        if slug in {"published-public", "draft-public", "published-internal"}:
-            status = "Draft" if slug == "draft-public" else "Published"
+        if slug in {"published-public", "draft-public", "review-public", "published-internal"}:
+            status = (
+                "Draft" if slug == "draft-public"
+                else "Review" if slug == "review-public"
+                else "Published"
+            )
             visibility = "Internal" if slug == "published-internal" else "Public"
             return JSONResponse(
                 {
@@ -274,6 +278,60 @@ async def test_public_page_media_content_hides_unlinked_or_non_public_assets() -
     assert draft_response.json()["error"]["code"] == "page_not_public"
     assert internal_response.status_code == 404
     assert internal_response.json()["error"]["code"] == "page_not_public"
+
+
+async def test_authenticated_page_media_content_redirects_linked_protected_assets() -> None:
+    private_key, jwk = build_auth_keypair()
+    token = issue_token(private_key, role="Researcher")
+    asset_id = "11111111-1111-1111-1111-111111111111"
+    upstream = build_upstream_pages_app()
+    app = create_app(upstream_transport=ASGITransport(app=upstream))
+    app.state.jwks_cache._keys = [jwk]
+    app.state.jwks_cache._expires_at = 10**12
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        follow_redirects=False,
+    ) as client:
+        draft_response = await client.get(
+            f"/pages/slug/draft-public/media/{asset_id}/content",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        review_response = await client.get(
+            f"/pages/slug/review-public/media/{asset_id}/content",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        internal_response = await client.get(
+            f"/pages/slug/published-internal/media/{asset_id}/content",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert draft_response.status_code == 307
+    assert draft_response.headers["location"] == f"http://storage.local/media/{asset_id}.svg?signature=test"
+    assert review_response.status_code == 307
+    assert review_response.headers["location"] == f"http://storage.local/media/{asset_id}.svg?signature=test"
+    assert internal_response.status_code == 307
+    assert internal_response.headers["location"] == f"http://storage.local/media/{asset_id}.svg?signature=test"
+
+
+async def test_authenticated_page_media_content_hides_unlinked_assets() -> None:
+    private_key, jwk = build_auth_keypair()
+    token = issue_token(private_key, role="Researcher")
+    unlinked_asset_id = "22222222-2222-2222-2222-222222222222"
+    upstream = build_upstream_pages_app()
+    app = create_app(upstream_transport=ASGITransport(app=upstream))
+    app.state.jwks_cache._keys = [jwk]
+    app.state.jwks_cache._expires_at = 10**12
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(
+            f"/pages/slug/draft-public/media/{unlinked_asset_id}/content",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "media_not_public"
 
 
 async def test_my_pages_forwards_with_gateway_identity_headers() -> None:

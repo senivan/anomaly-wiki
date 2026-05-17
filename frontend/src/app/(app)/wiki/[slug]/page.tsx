@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, isValidElement, useState, type ReactNode } from "react";
+import { Fragment, isValidElement, useEffect, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
@@ -38,6 +38,65 @@ function resolveMarkdownImageSrc(src: string | undefined, slug: string): string 
   } catch {
     return src;
   }
+}
+
+function AuthenticatedMarkdownImage({
+  src,
+  alt,
+  token,
+}: {
+  src: string | undefined;
+  alt: string;
+  token: string;
+}) {
+  const [loaded, setLoaded] = useState<{ input: string; src: string } | null>(null);
+
+  useEffect(() => {
+    if (!src) {
+      return;
+    }
+
+    let ignore = false;
+    let objectUrl: string | undefined;
+    const imageSrc = src;
+    const controller = new AbortController();
+
+    async function loadImage() {
+      const response = await fetch(imageSrc, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`Image request failed with ${response.status}`);
+      }
+      if (response.redirected && response.url) {
+        if (!ignore) setLoaded({ input: imageSrc, src: response.url });
+        return;
+      }
+      const blob = await response.blob();
+      objectUrl = URL.createObjectURL(blob);
+      if (ignore) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+      setLoaded({ input: imageSrc, src: objectUrl });
+    }
+
+    loadImage().catch(() => {
+      if (!ignore) setLoaded({ input: imageSrc, src: imageSrc });
+    });
+
+    return () => {
+      ignore = true;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [src, token]);
+
+  const resolvedSrc = loaded && loaded.input === src ? loaded.src : undefined;
+
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={resolvedSrc} alt={alt} />;
 }
 
 function normalizeClassifications(value: unknown): string[] {
@@ -263,6 +322,7 @@ export default function WikiPage() {
           revision={revision}
           canEditDraft={canEditDraft}
           slug={slug}
+          token={token}
         />
       )}
       {tab === "revisions" && <RevisionsTab revisions={revisions} />}
@@ -273,11 +333,12 @@ export default function WikiPage() {
   );
 }
 
-function ArticleTab({ page, revision, canEditDraft, slug }: {
+function ArticleTab({ page, revision, canEditDraft, slug, token }: {
   page: import("@/lib/api/types").Page;
   revision: Revision | null | undefined;
   canEditDraft: boolean;
   slug: string;
+  token: string | null;
 }) {
   const classifications = normalizeClassifications(
     (page as { classifications?: unknown }).classifications,
@@ -308,13 +369,17 @@ function ArticleTab({ page, revision, canEditDraft, slug }: {
                 </h2>
               ),
               table: ({ children }) => <table className="field-table">{children}</table>,
-              img: ({ src, alt }) => (
+              img: ({ src, alt }) => {
+                const imageSrc = resolveMarkdownImageSrc(
+                  typeof src === "string" ? src : undefined,
+                  page.slug,
+                );
+                if (token) {
+                  return <AuthenticatedMarkdownImage src={imageSrc} alt={alt ?? ""} token={token} />;
+                }
                 // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={resolveMarkdownImageSrc(typeof src === "string" ? src : undefined, page.slug)}
-                  alt={alt ?? ""}
-                />
-              ),
+                return <img src={imageSrc} alt={alt ?? ""} />;
+              },
               blockquote: ({ children }) => (
                 <div className="callout callout--info">
                   <div className="callout__title"><Icon name="shield" size={11} />Note</div>

@@ -152,16 +152,34 @@ async def proxy_public_page_media_content(
     request: Request,
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    page_response = await forward_request(
-        request,
-        service="encyclopedia-service",
-        upstream_base_url=settings.encyclopedia_base_url,
-        upstream_path=f"/pages/slug/{slug}",
-        settings=settings,
-        excluded_headers=PROTECTED_FORWARD_STRIP_HEADERS,
-    )
-    payload = _public_page_payload(page_response)
-    media_asset_ids = payload["page"].get("media_asset_ids") or []
+    auth = await _optional_auth(request, settings)
+    if auth is not None:
+        page_response = await _forward_protected_page_request(
+            request,
+            auth=auth,
+            upstream_path=f"/pages/slug/{slug}",
+            settings=settings,
+        )
+        payload = json.loads(page_response.body)
+    else:
+        page_response = await forward_request(
+            request,
+            service="encyclopedia-service",
+            upstream_base_url=settings.encyclopedia_base_url,
+            upstream_path=f"/pages/slug/{slug}",
+            settings=settings,
+            excluded_headers=PROTECTED_FORWARD_STRIP_HEADERS,
+        )
+        payload = _public_page_payload(page_response)
+
+    page = payload.get("page") if isinstance(payload, dict) else None
+    if not isinstance(page, dict):
+        raise GatewayAuthError(
+            status_code=404,
+            code="page_not_public",
+            message="Page not found or access denied.",
+        )
+    media_asset_ids = page.get("media_asset_ids") or []
     if str(asset_id) not in {str(value) for value in media_asset_ids}:
         raise GatewayAuthError(
             status_code=404,
@@ -169,15 +187,25 @@ async def proxy_public_page_media_content(
             message="Media asset not found or access denied.",
         )
 
-    media_response = await forward_request(
-        request,
-        service="media-service",
-        upstream_base_url=settings.media_service_base_url,
-        upstream_path=f"/media/{asset_id}/download-url",
-        settings=settings,
-        forwarded_headers={DOWNSTREAM_AUTH_SOURCE_HEADER: "api-gateway"},
-        excluded_headers=PROTECTED_FORWARD_STRIP_HEADERS,
-    )
+    if auth is not None:
+        media_response = await forward_authenticated_request(
+            request,
+            auth=auth,
+            service="media-service",
+            upstream_base_url=settings.media_service_base_url,
+            upstream_path=f"/media/{asset_id}/download-url",
+            settings=settings,
+        )
+    else:
+        media_response = await forward_request(
+            request,
+            service="media-service",
+            upstream_base_url=settings.media_service_base_url,
+            upstream_path=f"/media/{asset_id}/download-url",
+            settings=settings,
+            forwarded_headers={DOWNSTREAM_AUTH_SOURCE_HEADER: "api-gateway"},
+            excluded_headers=PROTECTED_FORWARD_STRIP_HEADERS,
+        )
     media_payload = json.loads(media_response.body)
     url = media_payload.get("url") if isinstance(media_payload, dict) else None
     if not isinstance(url, str) or not url:

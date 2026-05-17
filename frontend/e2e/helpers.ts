@@ -88,6 +88,40 @@ export async function createPage(
   return { slug, state: await response.json() };
 }
 
+export async function uploadMediaAsset(
+  request: APIRequestContext,
+  token: string,
+  file: {
+    name: string;
+    mimeType: string;
+    buffer: Buffer;
+  },
+) {
+  const response = await request.post(`${gatewayURL}/media`, {
+    headers: { Authorization: `Bearer ${token}` },
+    multipart: { file },
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  return response.json();
+}
+
+export async function linkMediaAssets(
+  request: APIRequestContext,
+  token: string,
+  state: PageState,
+  mediaAssetIds: string[],
+) {
+  const response = await request.put(`${gatewayURL}/pages/${state.page.id}/metadata`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: {
+      expected_page_version: state.page.version,
+      media_asset_ids: mediaAssetIds,
+    },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  return response.json();
+}
+
 export async function transitionStatus(
   request: APIRequestContext,
   token: string,

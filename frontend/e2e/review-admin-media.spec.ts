@@ -2,12 +2,15 @@ import { expect, test } from "@playwright/test";
 import {
   authenticate,
   createPage,
+  linkMediaAssets,
   loginApi,
   password,
   promoteUser,
+  publishPage,
   registerUser,
   transitionStatus,
   uniqueId,
+  uploadMediaAsset,
 } from "./helpers";
 
 test("editor publishes a review-state page from the UI", async ({ page, request }) => {
@@ -69,4 +72,56 @@ test("media library uploads real assets and does not show fixture mocks", async 
     buffer: Buffer.from("playwright media fixture\n"),
   });
   await expect(page.getByText(fileName)).toBeVisible();
+});
+
+test("authenticated draft wiki markdown image loads", async ({ page, request }) => {
+  const researcher = await registerUser(request);
+  const token = await loginApi(request, researcher.email);
+  const svgName = `${uniqueId("draft-image")}.svg`;
+  const asset = await uploadMediaAsset(request, token, {
+    name: svgName,
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#2f6bff"/></svg>`,
+    ),
+  });
+  const { slug, state } = await createPage(request, token, {
+    title: `E2E Draft Image ${uniqueId("draft")}`,
+    content: `## Evidence\n\n![linked draft image](/media/${asset.id})`,
+  });
+  await linkMediaAssets(request, token, state, [asset.id]);
+
+  await authenticate(page, token);
+  await page.goto(`/wiki/${slug}`);
+  const image = page.locator(".prose img").first();
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+});
+
+test("anonymous public wiki markdown image loads through public proxy", async ({ page, request }) => {
+  const researcher = await registerUser(request);
+  const token = await loginApi(request, researcher.email);
+  const svgName = `${uniqueId("public-image")}.svg`;
+  const asset = await uploadMediaAsset(request, token, {
+    name: svgName,
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="8" fill="#178a4f"/></svg>`,
+    ),
+  });
+  const { slug, state } = await createPage(request, token, {
+    title: `E2E Public Image ${uniqueId("public")}`,
+    content: `## Evidence\n\n![linked public image](/media/${asset.id})`,
+  });
+  const linkedState = await linkMediaAssets(request, token, state, [asset.id]);
+  await publishPage(request, token, linkedState);
+
+  await page.goto(`/wiki/${slug}`);
+  const image = page.locator(".prose img").first();
+  await expect(image).toBeVisible();
+  await expect(image).toHaveAttribute(
+    "src",
+    new RegExp(`/pages/slug/${slug}/media/${asset.id}/content$`),
+  );
+  await expect.poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 });
