@@ -2,13 +2,18 @@ import { request } from "./client";
 import { ApiError } from "./errors";
 import type { MediaAsset } from "./types";
 
+const MEDIA_URL =
+  process.env.NEXT_PUBLIC_MEDIA_URL ||
+  process.env.NEXT_PUBLIC_GATEWAY_URL ||
+  "http://localhost:8000";
+
 export const mediaApi = {
   list: (token: string) =>
     request<MediaAsset[]>("/media", { token }),
 
   upload: (formData: FormData, token: string) =>
     fetch(
-      `${process.env.NEXT_PUBLIC_MEDIA_URL ?? process.env.NEXT_PUBLIC_GATEWAY_URL ?? "http://localhost:8000"}/media`,
+      `${MEDIA_URL}/media`,
       {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
