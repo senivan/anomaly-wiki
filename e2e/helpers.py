@@ -15,6 +15,29 @@ OPENSEARCH_BASE_URL = "http://localhost:9200"
 OPENSEARCH_INDEX = "anomaly-wiki-pages"
 MINIO_HEALTH_URL = "http://localhost:9000/minio/health/live"
 
+_COMPOSE_SERVICE_REPLICAS = {
+    "researcher-auth-service": (
+        "researcher-auth-service-1",
+        "researcher-auth-service-2",
+        "researcher-auth-service-3",
+    ),
+    "encyclopedia-service": (
+        "encyclopedia-service-1",
+        "encyclopedia-service-2",
+        "encyclopedia-service-3",
+    ),
+    "media-service": (
+        "media-service-1",
+        "media-service-2",
+        "media-service-3",
+    ),
+    "search-service": (
+        "search-service-1",
+        "search-service-2",
+        "search-service-3",
+    ),
+}
+
 
 async def register_and_login(
     client: httpx.AsyncClient,
@@ -494,9 +517,13 @@ def _run_compose(*args: str) -> subprocess.CompletedProcess[str]:
         raise AssertionError(f"docker compose {' '.join(args)} timed out") from exc
 
 
+def _compose_services(service: str) -> tuple[str, ...]:
+    return _COMPOSE_SERVICE_REPLICAS.get(service, (service,))
+
+
 def compose_stop(service: str) -> None:
-    _run_compose("stop", service)
+    _run_compose("stop", *_compose_services(service))
 
 
 def compose_up(service: str) -> None:
-    _run_compose("up", "-d", service)
+    _run_compose("up", "-d", *_compose_services(service))
