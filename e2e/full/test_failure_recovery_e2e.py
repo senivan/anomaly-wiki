@@ -196,15 +196,16 @@ async def test_missing_media_download_url_returns_stable_not_found(
 
 
 @pytest.mark.parametrize(
-    ("service", "ready_service", "path", "expected_code"),
+    ("service", "ready_service", "path", "expected_status", "expected_code"),
     [
-        ("search-service", "search_service", "/search?q=recovery", "upstream_unavailable"),
-        ("media-service", "media_service", "/media/11111111-1111-1111-1111-111111111111", "upstream_unavailable"),
+        ("search-service", "search_service", "/search?q=recovery", 504, "upstream_timeout"),
+        ("media-service", "media_service", "/media/11111111-1111-1111-1111-111111111111", 504, "upstream_timeout"),
         (
             "encyclopedia-service",
             "encyclopedia_service",
             "/pages/11111111-1111-1111-1111-111111111111",
-            "upstream_unavailable",
+            504,
+            "upstream_timeout",
         ),
     ],
 )
@@ -214,6 +215,7 @@ async def test_gateway_reports_downstream_outage_and_recovers(
     service: str,
     ready_service: str,
     path: str,
+    expected_status: int,
     expected_code: str,
 ) -> None:
     try:
@@ -221,7 +223,7 @@ async def test_gateway_reports_downstream_outage_and_recovers(
         await wait_for_gateway_degraded(gateway_client, service_name=ready_service)
 
         response = await gateway_client.get(path, headers=auth_headers)
-        assert_gateway_error(response, 503, expected_code)
+        assert_gateway_error(response, expected_status, expected_code)
     finally:
         compose_up(service)
         await wait_for_gateway_ready(gateway_client)
@@ -235,7 +237,7 @@ async def test_auth_service_outage_reports_degraded_and_recovers(
         await wait_for_gateway_degraded(gateway_client, service_name="researcher_auth_service")
 
         response = await gateway_client.get("/auth/jwks")
-        assert_gateway_error(response, 503, "upstream_unavailable")
+        assert_gateway_error(response, 504, "upstream_timeout")
     finally:
         compose_up("researcher-auth-service")
         await wait_for_gateway_ready(gateway_client)
