@@ -1,27 +1,39 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { pbkdf2Sync, randomUUID } from "node:crypto";
 import path from "node:path";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 export const gatewayURL = process.env.NEXT_PUBLIC_GATEWAY_URL ?? "http://127.0.0.1:8000";
 export const password = "testpassword123";
+const clientSalt = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 export function uniqueId(prefix: string): string {
   return `${prefix}-${Date.now()}-${randomUUID().slice(0, 8)}`.toLowerCase();
 }
 
+function derivePassword(rawPassword: string, salt = clientSalt): string {
+  return pbkdf2Sync(rawPassword, salt, 100_000, 32, "sha256").toString("hex");
+}
+
 export async function registerUser(request: APIRequestContext, role = "Researcher") {
   const email = `${uniqueId("ui")}@example.com`;
+  const derivedPassword = derivePassword(password);
   const response = await request.post(`${gatewayURL}/auth/register`, {
-    data: { email, password, role },
+    data: { email, password: derivedPassword, client_salt: clientSalt, role },
   });
   expect(response.status(), await response.text()).toBe(201);
   return { email, password, user: await response.json() };
 }
 
 export async function loginApi(request: APIRequestContext, email: string) {
+  const saltResponse = await request.get(`${gatewayURL}/auth/password-salt`, {
+    params: { email },
+  });
+  expect(saltResponse.status(), await saltResponse.text()).toBe(200);
+  const { client_salt: salt } = await saltResponse.json();
+  const derivedPassword = derivePassword(password, salt);
   const response = await request.post(`${gatewayURL}/auth/login`, {
-    form: { username: email, password },
+    form: { username: email, password: derivedPassword },
   });
   expect(response.status(), await response.text()).toBe(200);
   const body = await response.json();

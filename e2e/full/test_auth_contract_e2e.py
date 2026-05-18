@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import httpx
 
-from helpers import register_and_login
+from helpers import CLIENT_SALT, derive_password, register_and_login
 
 
 async def test_auth_register_login_jwks_and_duplicate_email_contract(
@@ -12,12 +12,14 @@ async def test_auth_register_login_jwks_and_duplicate_email_contract(
 ) -> None:
     email = f"e2e-auth-{uuid4().hex}@example.com"
     password = "testpassword123"
+    derived_password = derive_password(password)
 
     register_response = await gateway_client.post(
         "/auth/register",
         json={
             "email": email,
-            "password": password,
+            "password": derived_password,
+            "client_salt": CLIENT_SALT,
             "role": "Researcher",
         },
     )
@@ -32,21 +34,26 @@ async def test_auth_register_login_jwks_and_duplicate_email_contract(
         "/auth/register",
         json={
             "email": email,
-            "password": password,
+            "password": derived_password,
+            "client_salt": CLIENT_SALT,
             "role": "Researcher",
         },
     )
     assert duplicate_response.status_code in {400, 409}, duplicate_response.text
 
+    salt_response = await gateway_client.get("/auth/password-salt", params={"email": email})
+    assert salt_response.status_code == 200, salt_response.text
+    assert salt_response.json() == {"client_salt": CLIENT_SALT}
+
     bad_login_response = await gateway_client.post(
         "/auth/login",
-        data={"username": email, "password": "wrong-password"},
+        data={"username": email, "password": derive_password("wrong-password")},
     )
     assert bad_login_response.status_code == 401, bad_login_response.text
 
     login_response = await gateway_client.post(
         "/auth/login",
-        data={"username": email, "password": password},
+        data={"username": email, "password": derived_password},
     )
     assert login_response.status_code == 200, login_response.text
     token_body = login_response.json()
@@ -65,9 +72,24 @@ async def test_invalid_registration_payloads_are_rejected(
 ) -> None:
     cases = [
         {},
-        {"email": "not-an-email", "password": "testpassword123", "role": "Researcher"},
-        {"email": f"e2e-{uuid4().hex}@example.com", "password": "x", "role": "Researcher"},
-        {"email": f"e2e-{uuid4().hex}@example.com", "password": "testpassword123", "role": "DefinitelyNotARole"},
+        {
+            "email": "not-an-email",
+            "password": derive_password("testpassword123"),
+            "client_salt": CLIENT_SALT,
+            "role": "Researcher",
+        },
+        {
+            "email": f"e2e-{uuid4().hex}@example.com",
+            "password": "x",
+            "client_salt": CLIENT_SALT,
+            "role": "Researcher",
+        },
+        {
+            "email": f"e2e-{uuid4().hex}@example.com",
+            "password": derive_password("testpassword123"),
+            "client_salt": CLIENT_SALT,
+            "role": "DefinitelyNotARole",
+        },
     ]
 
     for payload in cases:

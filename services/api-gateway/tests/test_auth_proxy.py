@@ -28,6 +28,10 @@ def build_auth_service() -> FastAPI:
     async def logout() -> JSONResponse:
         return JSONResponse(status_code=204, content=None)
 
+    @app.get("/auth/password-salt")
+    async def password_salt() -> JSONResponse:
+        return JSONResponse(status_code=200, content={"client_salt": "salt-123"})
+
     @app.get("/auth/jwks")
     async def jwks() -> JSONResponse:
         return JSONResponse(status_code=200, content={"keys": [{"kid": "default"}]})
@@ -88,6 +92,15 @@ async def test_jwks_is_proxied_to_auth_service() -> None:
 
     assert response.status_code == 200
     assert response.json() == {"keys": [{"kid": "default"}]}
+
+
+async def test_password_salt_is_proxied_to_auth_service() -> None:
+    app = create_app(upstream_transport=ASGITransport(app=build_auth_service()))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/auth/password-salt", params={"email": "user@example.com"})
+
+    assert response.status_code == 200
+    assert response.json() == {"client_salt": "salt-123"}
 
 
 async def test_upstream_auth_error_preserves_status_and_safe_headers() -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+import hashlib
 import os
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ import pytest
 OPENSEARCH_BASE_URL = "http://localhost:9200"
 OPENSEARCH_INDEX = "anomaly-wiki-pages"
 MINIO_HEALTH_URL = "http://localhost:9000/minio/health/live"
+CLIENT_SALT = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 _COMPOSE_SERVICE_REPLICAS = {
     "researcher-auth-service": (
@@ -39,6 +41,16 @@ _COMPOSE_SERVICE_REPLICAS = {
 }
 
 
+def derive_password(password: str, salt: str = CLIENT_SALT) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode(),
+        salt.encode(),
+        100_000,
+        dklen=32,
+    ).hex()
+
+
 async def register_and_login(
     client: httpx.AsyncClient,
     *,
@@ -46,21 +58,27 @@ async def register_and_login(
 ) -> tuple[str, dict]:
     email = f"e2e-{uuid4()}@example.com"
     password = "testpassword123"
+    derived_password = derive_password(password)
 
     register_response = await client.post(
         "/auth/register",
         json={
             "email": email,
-            "password": password,
+            "password": derived_password,
+            "client_salt": CLIENT_SALT,
             "role": requested_role,
         },
     )
     assert register_response.status_code == 201, register_response.text
     user = register_response.json()
 
+    salt_response = await client.get("/auth/password-salt", params={"email": email})
+    assert salt_response.status_code == 200, salt_response.text
+    client_salt = salt_response.json()["client_salt"]
+
     login_response = await client.post(
         "/auth/login",
-        data={"username": email, "password": password},
+        data={"username": email, "password": derive_password(password, client_salt)},
     )
     assert login_response.status_code == 200, login_response.text
     body = login_response.json()
