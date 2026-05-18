@@ -42,6 +42,18 @@ function ReviewInner() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["search", "review"] }),
   });
 
+  const rejectMutation = useMutation({
+    mutationFn: async (pageId: string) => {
+      const state = await pagesApi.getById(pageId, authToken);
+      return pagesApi.transitionStatus(
+        pageId,
+        { status: "Draft", expected_page_version: state.page.version },
+        authToken,
+      );
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["search", "review"] }),
+  });
+
   const queue = data?.hits ?? [];
 
   return (
@@ -67,6 +79,13 @@ function ReviewInner() {
         <div className="callout callout--danger" style={{ marginBottom: 16 }}>
           <div className="callout__title">Publish failed</div>
           {publishMutation.error instanceof Error ? publishMutation.error.message : "An unexpected error occurred."}
+        </div>
+      )}
+
+      {rejectMutation.error && (
+        <div className="callout callout--danger" style={{ marginBottom: 16 }}>
+          <div className="callout__title">Reject failed</div>
+          {rejectMutation.error instanceof Error ? rejectMutation.error.message : "An unexpected error occurred."}
         </div>
       )}
 
@@ -98,8 +117,15 @@ function ReviewInner() {
               <Icon name="arrow" size={11} /> Open
             </button>
             <button
+              className="btn btn--ghost btn--sm"
+              disabled={rejectMutation.isPending || publishMutation.isPending}
+              onClick={() => rejectMutation.mutate(record.page_id)}
+            >
+              <Icon name="alert" size={11} /> Reject
+            </button>
+            <button
               className="btn btn--primary btn--sm"
-              disabled={publishMutation.isPending}
+              disabled={publishMutation.isPending || rejectMutation.isPending}
               onClick={() => publishMutation.mutate(record.page_id)}
             >
               <Icon name="check" size={11} /> Publish
