@@ -1,12 +1,17 @@
 import base64
+import hashlib
+import hmac
+import os
+import re
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi_users import FastAPIUsers
 from cryptography.hazmat.primitives import serialization
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db import engine, get_async_session
@@ -17,11 +22,55 @@ from auth.backend import auth_backend
 from auth.keys import load_keys
 from shared.models import UserRole
 
+ADMIN_INTERNAL_TOKEN_HEADER = "X-Internal-Admin-Token"
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+DEFAULT_SALT_LOOKUP_SECRET = "dev-auth-salt-lookup-secret-change-me"
+
+
+def _normalize_email(email: str) -> str:
+    return email.strip().casefold()
+
+
+def _salt_lookup_secret() -> str:
+    return os.getenv("AUTH_SALT_LOOKUP_SECRET", DEFAULT_SALT_LOOKUP_SECRET)
+
+
+def _fake_client_salt(normalized_email: str) -> str:
+    return hmac.new(
+        _salt_lookup_secret().encode(),
+        f"password-salt:{normalized_email}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _admin_internal_token() -> str:
+    return os.getenv("AUTH_ADMIN_INTERNAL_TOKEN", "")
+
+
+async def require_admin_internal_token(
+    token: str | None = Header(default=None, alias=ADMIN_INTERNAL_TOKEN_HEADER),
+) -> None:
+    expected = _admin_internal_token()
+    if not expected or token is None or not secrets.compare_digest(token, expected):
+        raise HTTPException(status_code=403, detail="Forbidden.")
+
+
+def _ensure_client_salt_column(sync_conn) -> None:
+    inspector = inspect(sync_conn)
+    columns = {column["name"] for column in inspector.get_columns("user")}
+    if "client_salt" not in columns:
+        sync_conn.execute(text('ALTER TABLE "user" ADD COLUMN client_salt VARCHAR(64)'))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Create database tables
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_ensure_client_salt_column)
+    # Validate key/passphrase configuration during startup instead of failing
+    # lazily on first login or JWKS request.
+    load_keys()
     yield
 
 app = FastAPI(
@@ -71,7 +120,10 @@ class RoleUpdateRequest(BaseModel):
 
 
 @app.get("/admin/users", response_model=list[UserListItem])
-async def list_users(session: AsyncSession = Depends(get_async_session)):
+async def list_users(
+    _: None = Depends(require_admin_internal_token),
+    session: AsyncSession = Depends(get_async_session),
+):
     result = await session.execute(select(User).order_by(User.email))
     return [
         UserListItem(id=user.id, email=user.email, role=user.role, is_active=user.is_active)
@@ -83,6 +135,7 @@ async def list_users(session: AsyncSession = Depends(get_async_session)):
 async def update_user_role(
     user_id: uuid.UUID,
     payload: RoleUpdateRequest,
+    _: None = Depends(require_admin_internal_token),
     session: AsyncSession = Depends(get_async_session),
 ):
     user = await session.get(User, user_id)
@@ -99,13 +152,22 @@ async def get_password_salt(
     email: str,
     session: AsyncSession = Depends(get_async_session),
 ):
-    result = await session.execute(select(User).where(User.email == email))
+    normalized_email = _normalize_email(email)
+    if not EMAIL_PATTERN.fullmatch(normalized_email):
+        raise HTTPException(status_code=422, detail="Invalid email.")
+
+    result = await session.execute(
+        select(User).where(func.lower(User.email) == normalized_email)
+    )
     user = result.scalar_one_or_none()
-    # Return 404 for unknown users and for legacy accounts with no salt,
-    # so callers cannot distinguish the two cases.
-    if user is None or not user.client_salt:
-        raise HTTPException(status_code=404, detail="Not found.")
-    return {"client_salt": user.client_salt}
+    # Return a deterministic fake salt for unknown users and legacy accounts
+    # without a salt so this endpoint does not directly enumerate accounts.
+    client_salt = (
+        user.client_salt
+        if user and user.client_salt
+        else _fake_client_salt(normalized_email)
+    )
+    return {"client_salt": client_salt}
 
 
 @app.get("/auth/jwks")
