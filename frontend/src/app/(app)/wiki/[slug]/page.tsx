@@ -201,6 +201,15 @@ export default function WikiPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["page", slug] }),
   });
 
+  const rejectMutation = useMutation({
+    mutationFn: () => pagesApi.transitionStatus(
+      data!.page.id,
+      { status: "Draft", expected_page_version: data!.page.version },
+      token!,
+    ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["page", slug] }),
+  });
+
   if (isLoading) {
     return (
       <div>
@@ -292,13 +301,22 @@ export default function WikiPage() {
               </button>
             )}
             {user && hasRole(user.role, "Editor") && page.status === "Review" && (
-              <button
-                className="btn btn--primary btn--sm"
-                onClick={() => publishMutation.mutate()}
-                disabled={publishMutation.isPending || !canPublish}
-              >
-                <Icon name="check" size={11} /> Publish
-              </button>
+              <>
+                <button
+                  className="btn btn--primary btn--sm"
+                  onClick={() => publishMutation.mutate()}
+                  disabled={publishMutation.isPending || rejectMutation.isPending || !canPublish}
+                >
+                  <Icon name="check" size={11} /> Publish
+                </button>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => rejectMutation.mutate()}
+                  disabled={rejectMutation.isPending || publishMutation.isPending}
+                >
+                  <Icon name="alert" size={11} /> Reject
+                </button>
+              </>
             )}
           </div>
         </aside>
