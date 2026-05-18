@@ -53,8 +53,21 @@ the container (see the `volumes` entry for `researcher-auth-service`).
 cp .env.example .env
 ```
 
-Edit `.env` if you want non-default credentials. The defaults work out of the box
-for local development.
+Edit `.env` if you want non-default credentials. For production, replace every
+`change-me-in-production` value. `AUTH_SALT_LOOKUP_SECRET` is used to return
+deterministic fake password salts for unknown accounts, and
+`AUTH_ADMIN_INTERNAL_TOKEN` is shared only between api-gateway and
+researcher-auth for admin role-management calls.
+
+Existing deployments that already have an `auth_db.user` table need the
+`client_salt` column before the new auth flow can work:
+
+```sql
+ALTER TABLE "user" ADD COLUMN IF NOT EXISTS client_salt VARCHAR(64);
+```
+
+Accounts created before `client_salt` was introduced cannot log in through the
+new client-derived password flow until their credentials are reset or recreated.
 
 ---
 

@@ -3,7 +3,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
-from clients.http import forward_authenticated_request
+from clients.http import (
+    AUTH_ADMIN_INTERNAL_TOKEN_HEADER,
+    PROTECTED_FORWARD_STRIP_HEADERS,
+    build_authenticated_forward_headers,
+    forward_request,
+)
 from config import Settings, get_settings
 from security import AuthContext, require_role
 
@@ -17,13 +22,16 @@ async def _forward_admin_request(
     upstream_path: str,
     settings: Settings,
 ) -> Response:
-    return await forward_authenticated_request(
+    headers = build_authenticated_forward_headers(auth)
+    headers[AUTH_ADMIN_INTERNAL_TOKEN_HEADER] = settings.auth_admin_internal_token
+    return await forward_request(
         request,
-        auth=auth,
         service="researcher-auth-service",
         upstream_base_url=settings.researcher_auth_base_url,
         upstream_path=upstream_path,
         settings=settings,
+        forwarded_headers=headers,
+        excluded_headers=PROTECTED_FORWARD_STRIP_HEADERS,
     )
 
 

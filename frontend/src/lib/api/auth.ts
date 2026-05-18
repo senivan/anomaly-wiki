@@ -35,13 +35,14 @@ function randomSaltHex(): string {
 
 export const authApi = {
   login: async (email: string, password: string) => {
+    const normalizedEmail = email.trim().toLowerCase();
     // Fetch the per-user salt that was stored at registration time.
-    // Any failure (unknown user, legacy account without salt) is reported
-    // as invalid credentials so callers cannot enumerate accounts.
+    // The auth service returns a deterministic fake salt for unknown or legacy
+    // users so callers cannot directly enumerate accounts via this endpoint.
     let clientSalt: string;
     try {
       const saltData = await request<{ client_salt: string }>(
-        `/auth/password-salt?email=${encodeURIComponent(email)}`,
+        `/auth/password-salt?email=${encodeURIComponent(normalizedEmail)}`,
       );
       clientSalt = saltData.client_salt;
     } catch {
@@ -50,17 +51,18 @@ export const authApi = {
     const hashed = await hashPassword(password, clientSalt);
     return request<AuthToken>("/auth/login", {
       method: "POST",
-      body: new URLSearchParams({ username: email, password: hashed }).toString(),
+      body: new URLSearchParams({ username: normalizedEmail, password: hashed }).toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
     });
   },
 
   register: async (email: string, password: string) => {
+    const normalizedEmail = email.trim().toLowerCase();
     const clientSalt = randomSaltHex();
     const hashed = await hashPassword(password, clientSalt);
     return request<CurrentUser>("/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, password: hashed, client_salt: clientSalt, role: "Researcher" }),
+      body: JSON.stringify({ email: normalizedEmail, password: hashed, client_salt: clientSalt, role: "Researcher" }),
     });
   },
 

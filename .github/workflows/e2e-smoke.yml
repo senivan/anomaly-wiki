@@ -23,6 +23,8 @@ jobs:
       COMPOSE_PROJECT_NAME: anomaly-wiki-e2e
       E2E_ENABLE_SEARCH_INDEXING: "0"
       INTERNAL_TOKEN: e2e-internal-token
+      AUTH_SALT_LOOKUP_SECRET: e2e-auth-salt-lookup-secret
+      AUTH_ADMIN_INTERNAL_TOKEN: e2e-auth-admin-internal-token
       MEDIA_SERVICE_PUBLIC_STORAGE_BASE_URL: http://127.0.0.1:9000
 
     steps:

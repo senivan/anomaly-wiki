@@ -11,6 +11,8 @@ test_key_path = Path(tmp_dir.name) / "test_rsa_private.pem"
 
 os.environ["AUTH_PRIVATE_KEY_PATH"] = str(test_key_path)
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+os.environ["AUTH_SALT_LOOKUP_SECRET"] = "test-auth-salt-lookup-secret"
+os.environ["AUTH_ADMIN_INTERNAL_TOKEN"] = "test-auth-admin-token"
 
 # Now we can import service modules
 from auth.keys import generate_keys

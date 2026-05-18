@@ -5,6 +5,7 @@ from httpx import AsyncClient, ASGITransport
 from auth.keys import load_keys
 
 CLIENT_SALT = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+ADMIN_HEADERS = {"X-Internal-Admin-Token": "test-auth-admin-token"}
 
 
 def derive_password(password: str, salt: str = CLIENT_SALT) -> str:
@@ -116,14 +117,32 @@ async def test_password_salt_lookup(app):
 
 
 @pytest.mark.asyncio
-async def test_password_salt_lookup_returns_not_found_for_unknown_user(app):
+async def test_password_salt_lookup_returns_fake_salt_for_unknown_user(app):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        response = await ac.get(
+        email = f"missing-{uuid.uuid4()}@example.com"
+        first_response = await ac.get(
             "/auth/password-salt",
-            params={"email": f"missing-{uuid.uuid4()}@example.com"},
+            params={"email": email},
+        )
+        second_response = await ac.get(
+            "/auth/password-salt",
+            params={"email": email},
         )
 
-    assert response.status_code == 404
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    first_salt = first_response.json()["client_salt"]
+    assert len(first_salt) == 64
+    assert first_salt != CLIENT_SALT
+    assert second_response.json()["client_salt"] == first_salt
+
+
+@pytest.mark.asyncio
+async def test_password_salt_lookup_rejects_invalid_email(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        response = await ac.get("/auth/password-salt", params={"email": "not-an-email"})
+
+    assert response.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -155,6 +174,17 @@ async def test_register_rejects_short_password_and_unknown_role(app):
             },
         )
         assert short_password_response.status_code == 422, short_password_response.text
+
+        bad_salt_response = await ac.post(
+            "/auth/register",
+            json={
+                "email": f"test-{uuid.uuid4()}@example.com",
+                "password": derive_password("testpassword123"),
+                "client_salt": "not-hex",
+                "role": "Researcher",
+            },
+        )
+        assert bad_salt_response.status_code == 422, bad_salt_response.text
 
         unknown_role_response = await ac.post(
             "/auth/register",
@@ -195,3 +225,45 @@ async def test_users_me_cannot_self_promote(app):
         )
         assert update_response.status_code == 200, update_response.text
         assert update_response.json()["role"] == "Researcher"
+
+
+@pytest.mark.asyncio
+async def test_admin_users_requires_internal_token(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        response = await ac.get("/admin/users")
+        spoofed_response = await ac.get(
+            "/admin/users",
+            headers={"X-Authenticated-User-Role": "Admin"},
+        )
+
+    assert response.status_code == 403
+    assert spoofed_response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_admin_users_allows_internal_token(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        email = f"admin-target-{uuid.uuid4()}@example.com"
+        register_response = await ac.post(
+            "/auth/register",
+            json={
+                "email": email,
+                "password": derive_password("testpassword123"),
+                "client_salt": CLIENT_SALT,
+                "role": "Researcher",
+            },
+        )
+        assert register_response.status_code == 201, register_response.text
+        user_id = register_response.json()["id"]
+
+        list_response = await ac.get("/admin/users", headers=ADMIN_HEADERS)
+        assert list_response.status_code == 200, list_response.text
+        assert any(user["email"] == email for user in list_response.json())
+
+        update_response = await ac.patch(
+            f"/admin/users/{user_id}/role",
+            json={"role": "Editor"},
+            headers=ADMIN_HEADERS,
+        )
+        assert update_response.status_code == 200, update_response.text
+        assert update_response.json()["role"] == "Editor"
