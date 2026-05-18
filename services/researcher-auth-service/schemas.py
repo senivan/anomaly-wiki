@@ -12,6 +12,7 @@ class UserRead(schemas.BaseUser[UUID]):
 class UserCreate(schemas.BaseUserCreate):
     password: str = Field(min_length=8)
     role: UserRole = UserRole.RESEARCHER
+    client_salt: str = Field(min_length=1, max_length=64)
 
     @field_validator("role")
     @classmethod
