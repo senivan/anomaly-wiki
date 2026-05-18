@@ -59,6 +59,14 @@ async def proxy_logout(
     return await _proxy_auth_request(request, settings, "/auth/logout")
 
 
+@router.get("/password-salt")
+async def proxy_password_salt(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    return await _proxy_auth_request(request, settings, "/auth/password-salt")
+
+
 @router.get("/jwks")
 async def proxy_jwks(
     request: Request,

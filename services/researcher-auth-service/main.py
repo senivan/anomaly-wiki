@@ -94,6 +94,20 @@ async def update_user_role(
     return UserListItem(id=user.id, email=user.email, role=user.role, is_active=user.is_active)
 
 
+@app.get("/auth/password-salt")
+async def get_password_salt(
+    email: str,
+    session: AsyncSession = Depends(get_async_session),
+):
+    result = await session.execute(select(User).where(User.email == email))
+    user = result.scalar_one_or_none()
+    # Return 404 for unknown users and for legacy accounts with no salt,
+    # so callers cannot distinguish the two cases.
+    if user is None or not user.client_salt:
+        raise HTTPException(status_code=404, detail="Not found.")
+    return {"client_salt": user.client_salt}
+
+
 @app.get("/auth/jwks")
 async def get_jwks():
     _, public_pem = load_keys()
