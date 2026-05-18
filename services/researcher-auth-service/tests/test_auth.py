@@ -1,7 +1,21 @@
+import hashlib
 import pytest
 import uuid
 from httpx import AsyncClient, ASGITransport
 from auth.keys import load_keys
+
+CLIENT_SALT = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+
+def derive_password(password: str, salt: str = CLIENT_SALT) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode(),
+        salt.encode(),
+        100_000,
+        dklen=32,
+    ).hex()
+
 
 @pytest.mark.asyncio
 async def test_healthcheck(app):
@@ -33,9 +47,11 @@ async def test_register_and_login(app):
         # 1. Register a new researcher
         email = f"test-{uuid.uuid4()}@example.com"
         password = "testpassword123"
+        derived_password = derive_password(password)
         register_payload = {
             "email": email,
-            "password": password,
+            "password": derived_password,
+            "client_salt": CLIENT_SALT,
             "is_active": True,
             "is_superuser": False,
             "is_verified": False,
@@ -44,11 +60,15 @@ async def test_register_and_login(app):
         
         register_response = await ac.post("/auth/register", json=register_payload)
         assert register_response.status_code == 201, register_response.text
+
+        salt_response = await ac.get("/auth/password-salt", params={"email": email})
+        assert salt_response.status_code == 200, salt_response.text
+        assert salt_response.json() == {"client_salt": CLIENT_SALT}
         
         # 2. Login to get JWT
         login_data = {
             "username": email,
-            "password": password
+            "password": derived_password
         }
         login_response = await ac.post("/auth/login", data=login_data)
         assert login_response.status_code == 200, login_response.text
@@ -76,12 +96,44 @@ async def test_register_and_login(app):
 
 
 @pytest.mark.asyncio
+async def test_password_salt_lookup(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        email = f"test-{uuid.uuid4()}@example.com"
+        register_response = await ac.post(
+            "/auth/register",
+            json={
+                "email": email,
+                "password": derive_password("testpassword123"),
+                "client_salt": CLIENT_SALT,
+                "role": "Researcher",
+            },
+        )
+        assert register_response.status_code == 201, register_response.text
+
+        salt_response = await ac.get("/auth/password-salt", params={"email": email})
+        assert salt_response.status_code == 200, salt_response.text
+        assert salt_response.json() == {"client_salt": CLIENT_SALT}
+
+
+@pytest.mark.asyncio
+async def test_password_salt_lookup_returns_not_found_for_unknown_user(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        response = await ac.get(
+            "/auth/password-salt",
+            params={"email": f"missing-{uuid.uuid4()}@example.com"},
+        )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_register_ignores_privileged_role_input(app):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         email = f"test-{uuid.uuid4()}@example.com"
         register_payload = {
             "email": email,
-            "password": "testpassword123",
+            "password": derive_password("testpassword123"),
+            "client_salt": CLIENT_SALT,
             "role": "Admin",
         }
 
@@ -98,6 +150,7 @@ async def test_register_rejects_short_password_and_unknown_role(app):
             json={
                 "email": f"test-{uuid.uuid4()}@example.com",
                 "password": "x",
+                "client_salt": CLIENT_SALT,
                 "role": "Researcher",
             },
         )
@@ -107,7 +160,8 @@ async def test_register_rejects_short_password_and_unknown_role(app):
             "/auth/register",
             json={
                 "email": f"test-{uuid.uuid4()}@example.com",
-                "password": "testpassword123",
+                "password": derive_password("testpassword123"),
+                "client_salt": CLIENT_SALT,
                 "role": "DefinitelyNotARole",
             },
         )
@@ -119,16 +173,17 @@ async def test_users_me_cannot_self_promote(app):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         email = f"test-{uuid.uuid4()}@example.com"
         password = "testpassword123"
+        derived_password = derive_password(password)
 
         register_response = await ac.post(
             "/auth/register",
-            json={"email": email, "password": password},
+            json={"email": email, "password": derived_password, "client_salt": CLIENT_SALT},
         )
         assert register_response.status_code == 201, register_response.text
 
         login_response = await ac.post(
             "/auth/login",
-            data={"username": email, "password": password},
+            data={"username": email, "password": derived_password},
         )
         assert login_response.status_code == 200, login_response.text
         token = login_response.json()["access_token"]
