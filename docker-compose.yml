@@ -127,6 +127,15 @@ services:
   rabbitmq-1: &rabbitmq-base
     image: rabbitmq:3.12-management-alpine
     hostname: rabbitmq-1
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ -n "$${RABBITMQ_ERLANG_COOKIE:-}" ]; then
+          printf '%s' "$${RABBITMQ_ERLANG_COOKIE}" > /var/lib/rabbitmq/.erlang.cookie;
+          chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie;
+          chmod 600 /var/lib/rabbitmq/.erlang.cookie;
+        fi;
+        exec docker-entrypoint.sh rabbitmq-server
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
