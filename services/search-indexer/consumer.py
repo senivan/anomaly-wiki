@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 _UPSERT_ROUTING_KEYS = {"page.created", "page.revision_created", "page.published", "page.metadata_updated"}
 _TERMINAL_STATUSES = {"Archived", "Redacted"}
+_PREFETCH_COUNT = 10
+_QUORUM_QUEUE_ARGUMENTS = {"x-queue-type": "quorum"}
 
 
 async def _handle_message(
@@ -48,10 +50,15 @@ async def run_consumer(settings: Settings) -> None:
         connection = await aio_pika.connect_robust(settings.rabbitmq_url)
         async with connection:
             channel = await connection.channel()
+            await channel.set_qos(prefetch_count=_PREFETCH_COUNT)
             exchange = await channel.declare_exchange(
                 settings.exchange_name, ExchangeType.TOPIC, durable=True
             )
-            queue = await channel.declare_queue(settings.queue_name, durable=True)
+            queue = await channel.declare_queue(
+                settings.queue_name,
+                durable=True,
+                arguments=_QUORUM_QUEUE_ARGUMENTS,
+            )
             await queue.bind(exchange, routing_key="page.*")
 
             logger.info("Search indexer listening on queue '%s'", settings.queue_name)

@@ -38,6 +38,16 @@ _COMPOSE_SERVICE_REPLICAS = {
         "search-service-2",
         "search-service-3",
     ),
+    "rabbitmq": (
+        "rabbitmq-1",
+        "rabbitmq-2",
+        "rabbitmq-3",
+    ),
+    "opensearch": (
+        "opensearch-node1",
+        "opensearch-node2",
+        "opensearch-node3",
+    ),
 }
 
 

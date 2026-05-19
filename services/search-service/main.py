@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 from fastapi import FastAPI
+from opensearchpy import TransportError
 
 from config import get_settings
 from opensearch import create_opensearch_client
@@ -12,6 +13,10 @@ from routes.search import router as search_router
 logger = logging.getLogger(__name__)
 
 _INDEX_MAPPINGS = {
+    "settings": {
+        "number_of_shards": 1,
+        "number_of_replicas": 1,
+    },
     "mappings": {
         "properties": {
             "page_id":      {"type": "keyword"},
@@ -27,6 +32,10 @@ _INDEX_MAPPINGS = {
         }
     }
 }
+
+
+def _is_index_already_exists_error(exc: TransportError) -> bool:
+    return exc.status_code == 400 and "resource_already_exists_exception" in str(exc.info)
 
 
 def create_app() -> FastAPI:
@@ -48,10 +57,19 @@ def create_app() -> FastAPI:
             try:
                 exists = await client.indices.exists(index=settings.opensearch_index)
                 if not exists:
-                    await client.indices.create(
-                        index=settings.opensearch_index, body=_INDEX_MAPPINGS
-                    )
-                    logger.info("Created OpenSearch index %s", settings.opensearch_index)
+                    try:
+                        await client.indices.create(
+                            index=settings.opensearch_index, body=_INDEX_MAPPINGS
+                        )
+                        logger.info("Created OpenSearch index %s", settings.opensearch_index)
+                    except TransportError as exc:
+                        if _is_index_already_exists_error(exc):
+                            logger.info(
+                                "OpenSearch index %s already exists after concurrent startup",
+                                settings.opensearch_index,
+                            )
+                        else:
+                            raise
             except Exception as exc:
                 logger.warning(
                     "Could not ensure index %s exists: %s: %s",

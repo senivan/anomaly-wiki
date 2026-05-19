@@ -57,7 +57,8 @@ Edit `.env` if you want non-default credentials. For production, replace every
 `change-me-in-production` value. `AUTH_SALT_LOOKUP_SECRET` is used to return
 deterministic fake password salts for unknown accounts, and
 `AUTH_ADMIN_INTERNAL_TOKEN` is shared only between api-gateway and
-researcher-auth for admin role-management calls.
+researcher-auth for admin role-management calls. `RABBITMQ_ERLANG_COOKIE` must
+be the same value for all RabbitMQ nodes in the cluster.
 
 Existing deployments that already have an `auth_db.user` table need the
 `client_salt` column before the new auth flow can work:
@@ -90,7 +91,10 @@ This starts:
 | API Gateway | **8000** |
 
 All services depend on their upstream dependencies being healthy before they start.
-First boot is slower (~2 min) because OpenSearch initialises its index.
+First boot is slower (~2 min) because the OpenSearch cluster elects a manager and
+initialises its index. If you are switching from the old singleton RabbitMQ or
+OpenSearch setup, use `docker compose down -v` once before the first clustered
+boot to clear the old local volumes.
 
 Health check:
 

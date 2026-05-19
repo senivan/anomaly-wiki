@@ -5,11 +5,15 @@ x-encyclopedia: &encyclopedia-base
   depends_on:
     db:
       condition: service_healthy
-    rabbitmq:
+    rabbitmq-1:
+      condition: service_healthy
+    rabbitmq-2:
+      condition: service_healthy
+    rabbitmq-3:
       condition: service_healthy
   environment:
     ENCYCLOPEDIA_SERVICE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-admin}@db:5432/encyclopedia_db
-    ENCYCLOPEDIA_SERVICE_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672/
+    ENCYCLOPEDIA_SERVICE_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@haproxy:5672/
   expose:
     - "8000"
   healthcheck:
@@ -73,10 +77,14 @@ x-search: &search-base
     context: .
     dockerfile: services/search-service/Dockerfile
   depends_on:
-    opensearch:
+    opensearch-node1:
+      condition: service_healthy
+    opensearch-node2:
+      condition: service_healthy
+    opensearch-node3:
       condition: service_healthy
   environment:
-    SEARCH_SERVICE_OPENSEARCH_URL: http://opensearch:9200
+    SEARCH_SERVICE_OPENSEARCH_URL: http://haproxy:9200
     SEARCH_SERVICE_OPENSEARCH_INDEX: anomaly-wiki-pages
     SEARCH_SERVICE_INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN must be set}
   expose:
@@ -116,16 +124,18 @@ services:
       timeout: 5s
       retries: 10
 
-  rabbitmq:
+  rabbitmq-1: &rabbitmq-base
     image: rabbitmq:3.12-management-alpine
+    hostname: rabbitmq-1
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
-    ports:
-      - "5672:5672"
-      - "15672:15672"
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?RABBITMQ_ERLANG_COOKIE must be set}
+      RABBITMQ_NODENAME: rabbit@rabbitmq-1
+      RABBITMQ_USE_LONGNAME: "true"
     volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbitmq_data_1:/var/lib/rabbitmq
     deploy:
       resources:
         limits:
@@ -136,6 +146,32 @@ services:
       interval: 5s
       timeout: 10s
       retries: 12
+
+  rabbitmq-2:
+    <<: *rabbitmq-base
+    hostname: rabbitmq-2
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?RABBITMQ_ERLANG_COOKIE must be set}
+      RABBITMQ_NODENAME: rabbit@rabbitmq-2
+      RABBITMQ_USE_LONGNAME: "true"
+    volumes:
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbitmq_data_2:/var/lib/rabbitmq
+
+  rabbitmq-3:
+    <<: *rabbitmq-base
+    hostname: rabbitmq-3
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?RABBITMQ_ERLANG_COOKIE must be set}
+      RABBITMQ_NODENAME: rabbit@rabbitmq-3
+      RABBITMQ_USE_LONGNAME: "true"
+    volumes:
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbitmq_data_3:/var/lib/rabbitmq
 
   minio:
     image: minio/minio:RELEASE.2024-01-16T16-07-38Z
@@ -159,27 +195,57 @@ services:
       timeout: 10s
       retries: 12
 
-  opensearch:
+  opensearch-node1: &opensearch-base
     image: opensearchproject/opensearch:2.11.0
+    hostname: opensearch-node1
     environment:
-      discovery.type: single-node
+      cluster.name: anomaly-wiki-opensearch
+      node.name: opensearch-node1
+      discovery.seed_hosts: opensearch-node1,opensearch-node2,opensearch-node3
+      cluster.initial_cluster_manager_nodes: opensearch-node1,opensearch-node2,opensearch-node3
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       DISABLE_SECURITY_PLUGIN: "true"
-      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms1g -Xmx1g}
-    ports:
-      - "9200:9200"
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms512m -Xmx512m}
     volumes:
-      - opensearch_data:/usr/share/opensearch/data
+      - opensearch_data_1:/usr/share/opensearch/data
     deploy:
       resources:
         limits:
           cpus: '1.0'
-          memory: 2G
+          memory: 1G
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9200/_cluster/health?local=true"]
       interval: 5s
       timeout: 10s
       retries: 24
+
+  opensearch-node2:
+    <<: *opensearch-base
+    hostname: opensearch-node2
+    environment:
+      cluster.name: anomaly-wiki-opensearch
+      node.name: opensearch-node2
+      discovery.seed_hosts: opensearch-node1,opensearch-node2,opensearch-node3
+      cluster.initial_cluster_manager_nodes: opensearch-node1,opensearch-node2,opensearch-node3
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms512m -Xmx512m}
+    volumes:
+      - opensearch_data_2:/usr/share/opensearch/data
+
+  opensearch-node3:
+    <<: *opensearch-base
+    hostname: opensearch-node3
+    environment:
+      cluster.name: anomaly-wiki-opensearch
+      node.name: opensearch-node3
+      discovery.seed_hosts: opensearch-node1,opensearch-node2,opensearch-node3
+      cluster.initial_cluster_manager_nodes: opensearch-node1,opensearch-node2,opensearch-node3
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms512m -Xmx512m}
+    volumes:
+      - opensearch_data_3:/usr/share/opensearch/data
 
   researcher-auth-service-1:
     <<: *researcher-auth-base
@@ -222,32 +288,10 @@ services:
     volumes:
       - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     ports:
+      - "5672:5672"
+      - "15672:15672"
+      - "9200:9200"
       - "8404:8404"
-    depends_on:
-      encyclopedia-service-1:
-        condition: service_healthy
-      encyclopedia-service-2:
-        condition: service_healthy
-      encyclopedia-service-3:
-        condition: service_healthy
-      researcher-auth-service-1:
-        condition: service_healthy
-      researcher-auth-service-2:
-        condition: service_healthy
-      researcher-auth-service-3:
-        condition: service_healthy
-      media-service-1:
-        condition: service_healthy
-      media-service-2:
-        condition: service_healthy
-      media-service-3:
-        condition: service_healthy
-      search-service-1:
-        condition: service_healthy
-      search-service-2:
-        condition: service_healthy
-      search-service-3:
-        condition: service_healthy
     restart: unless-stopped
 
   search-indexer:
@@ -255,9 +299,17 @@ services:
       context: .
       dockerfile: services/search-indexer/Dockerfile
     depends_on:
-      rabbitmq:
+      rabbitmq-1:
         condition: service_healthy
-      opensearch:
+      rabbitmq-2:
+        condition: service_healthy
+      rabbitmq-3:
+        condition: service_healthy
+      opensearch-node1:
+        condition: service_healthy
+      opensearch-node2:
+        condition: service_healthy
+      opensearch-node3:
         condition: service_healthy
       encyclopedia-service-1:
         condition: service_healthy
@@ -266,8 +318,8 @@ services:
       haproxy:
         condition: service_started
     environment:
-      SEARCH_INDEXER_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672/
-      SEARCH_INDEXER_OPENSEARCH_URL: http://opensearch:9200
+      SEARCH_INDEXER_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@haproxy:5672/
+      SEARCH_INDEXER_OPENSEARCH_URL: http://haproxy:9200
       SEARCH_INDEXER_OPENSEARCH_INDEX: anomaly-wiki-pages
       SEARCH_INDEXER_ENCYCLOPEDIA_URL: http://haproxy:8001
     deploy:
@@ -314,6 +366,10 @@ services:
 
 volumes:
   postgres_data:
-  rabbitmq_data:
+  rabbitmq_data_1:
+  rabbitmq_data_2:
+  rabbitmq_data_3:
   minio_data:
-  opensearch_data:
+  opensearch_data_1:
+  opensearch_data_2:
+  opensearch_data_3:
