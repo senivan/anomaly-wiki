@@ -198,7 +198,7 @@ async def test_missing_media_download_url_returns_stable_not_found(
 @pytest.mark.parametrize(
     ("service", "ready_service", "path", "expected_status", "expected_code"),
     [
-        ("search-service", "search_service", "/search?q=recovery", 504, "upstream_timeout"),
+        ("search-service", "search_service", "/search?q=recovery", 503, "upstream_server_error"),
         ("media-service", "media_service", "/media/11111111-1111-1111-1111-111111111111", 504, "upstream_timeout"),
         (
             "encyclopedia-service",
