@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from typing import Optional
@@ -34,7 +35,25 @@ async def connect_publisher(
 ) -> tuple[Optional[aio_pika.RobustConnection], "EventPublisher | NoopPublisher"]:
     if not rabbitmq_url:
         return None, NoopPublisher()
-    connection = await aio_pika.connect_robust(rabbitmq_url)
+
+    last_error: Exception | None = None
+    for attempt in range(1, 31):
+        try:
+            connection = await aio_pika.connect_robust(rabbitmq_url)
+            break
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                "RabbitMQ publisher connection attempt %s/30 failed: %s",
+                attempt,
+                exc,
+            )
+            if attempt < 30:
+                await asyncio.sleep(2)
+    else:
+        assert last_error is not None
+        raise last_error
+
     channel = await connection.channel()
     exchange = await channel.declare_exchange(
         EXCHANGE_NAME, ExchangeType.TOPIC, durable=True
