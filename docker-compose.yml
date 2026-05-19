@@ -132,7 +132,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
       RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-anomaly-wiki-dev-erlang-cookie}
       RABBITMQ_NODENAME: rabbit@rabbitmq-1
-      RABBITMQ_USE_LONGNAME: "true"
+      RABBITMQ_USE_LONGNAME: "false"
     volumes:
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - rabbitmq_data_1:/var/lib/rabbitmq
@@ -146,6 +146,7 @@ services:
       interval: 5s
       timeout: 10s
       retries: 12
+    restart: unless-stopped
 
   rabbitmq-2:
     <<: *rabbitmq-base
@@ -155,7 +156,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
       RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-anomaly-wiki-dev-erlang-cookie}
       RABBITMQ_NODENAME: rabbit@rabbitmq-2
-      RABBITMQ_USE_LONGNAME: "true"
+      RABBITMQ_USE_LONGNAME: "false"
     volumes:
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - rabbitmq_data_2:/var/lib/rabbitmq
@@ -168,7 +169,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
       RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-anomaly-wiki-dev-erlang-cookie}
       RABBITMQ_NODENAME: rabbit@rabbitmq-3
-      RABBITMQ_USE_LONGNAME: "true"
+      RABBITMQ_USE_LONGNAME: "false"
     volumes:
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - rabbitmq_data_3:/var/lib/rabbitmq
@@ -252,27 +253,73 @@ services:
 
   researcher-auth-service-2:
     <<: *researcher-auth-base
+    depends_on:
+      db:
+        condition: service_healthy
+      researcher-auth-service-1:
+        condition: service_healthy
 
   researcher-auth-service-3:
     <<: *researcher-auth-base
+    depends_on:
+      db:
+        condition: service_healthy
+      researcher-auth-service-2:
+        condition: service_healthy
 
   encyclopedia-service-1:
     <<: *encyclopedia-base
 
   encyclopedia-service-2:
     <<: *encyclopedia-base
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq-1:
+        condition: service_healthy
+      rabbitmq-2:
+        condition: service_healthy
+      rabbitmq-3:
+        condition: service_healthy
+      encyclopedia-service-1:
+        condition: service_healthy
 
   encyclopedia-service-3:
     <<: *encyclopedia-base
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq-1:
+        condition: service_healthy
+      rabbitmq-2:
+        condition: service_healthy
+      rabbitmq-3:
+        condition: service_healthy
+      encyclopedia-service-2:
+        condition: service_healthy
 
   media-service-1:
     <<: *media-base
 
   media-service-2:
     <<: *media-base
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      media-service-1:
+        condition: service_healthy
 
   media-service-3:
     <<: *media-base
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      media-service-2:
+        condition: service_healthy
 
   search-service-1:
     <<: *search-base
