@@ -1,7 +1,7 @@
 fastapi==0.111.0
 fastapi-users[sqlalchemy]==15.0.2
 asyncpg==0.29.0
-cryptography==46.0.7
+cryptography==48.0.1
 pyjwt>=2.10.1
 pydantic[email]==2.7.4
 pydantic-settings==2.3.4
